@@ -1,4 +1,4 @@
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import PasswordResetTokenModel, UserModel
@@ -23,3 +23,13 @@ async def create_reset_token(
     await db.refresh(token)
 
     return token
+
+
+async def get_reset_token_by_user(
+    db: AsyncSession, user: UserModel
+) -> PasswordResetTokenModel | None:
+    return await db.scalar(
+        select(PasswordResetTokenModel).where(
+            PasswordResetTokenModel.user_id == user.id
+        )
+    )

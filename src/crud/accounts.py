@@ -31,3 +31,8 @@ def activate_user(user: UserModel) -> UserModel:
     user.is_active = True
 
     return user
+
+
+def change_user_password(new_password: str, user: UserModel):
+    user.password = new_password
+    return user

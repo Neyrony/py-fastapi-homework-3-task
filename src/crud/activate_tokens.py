@@ -14,5 +14,9 @@ async def find_activate_token_by_user_email(
     )
 
 
+def create_activate_token(user: UserModel) -> ActivationTokenModel:
+    return ActivationTokenModel(user=user)
+
+
 async def delete_activate_token(db: AsyncSession, token: ActivationTokenModel):
     await db.delete(token)

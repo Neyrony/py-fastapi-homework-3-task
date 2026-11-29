@@ -3,6 +3,14 @@ from pydantic import BaseModel, EmailStr, field_validator, ConfigDict
 from database import accounts_validators
 
 
+class ValidatePasswordMixin:
+
+    @field_validator("password", mode="after")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        return accounts_validators.validate_password_strength(value)
+
+
 class UserBase(BaseModel):
     email: EmailStr
 
@@ -12,13 +20,8 @@ class UserBase(BaseModel):
         return accounts_validators.validate_email(value)
 
 
-class UserRegister(UserBase):
+class UserRegister(ValidatePasswordMixin, UserBase):
     password: str
-
-    @field_validator("password", mode="after")
-    @classmethod
-    def validate_password(cls, value: str) -> str:
-        return accounts_validators.validate_password_strength(value)
 
 
 class UserActivateAccount(UserBase):

@@ -24,3 +24,9 @@ async def create_user(db: AsyncSession, user_data: UserRegister):
     await db.commit()
     await db.refresh(user)
     return user
+
+
+def activate_user(user: UserModel) -> UserModel:
+    user.is_active = True
+
+    return user

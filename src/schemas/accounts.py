@@ -36,3 +36,8 @@ class UserRead(UserBase):
 
 class MessageResponse(BaseModel):
     message: str
+
+
+class UserResetPassword(ValidatePasswordMixin, UserBase):
+    password: str
+    token: str

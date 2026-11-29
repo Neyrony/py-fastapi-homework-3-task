@@ -8,12 +8,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
 from config import get_jwt_auth_manager, get_settings, BaseAppSettings
-from crud.accounts import find_user_by_email, create_user, activate_user
+from crud.accounts import (
+    find_user_by_email,
+    create_user,
+    activate_user,
+    change_user_password,
+)
 from crud.activate_tokens import (
     find_activate_token_by_user_email,
     delete_activate_token,
 )
-from crud.reset_tokens import create_reset_token
+from crud.reset_tokens import (
+    create_reset_token,
+    get_reset_token_by_user,
+    delete_reset_token,
+)
 from database import (
     UserModel,
     UserGroupModel,
@@ -30,6 +39,7 @@ from schemas.accounts import (
     UserActivateAccount,
     MessageResponse,
     UserBase,
+    UserResetPassword,
 )
 from security.interfaces import JWTAuthManagerInterface
 
@@ -122,3 +132,38 @@ async def password_reset_request(db: SessionDep, user_data: UserBase):
     return {
         "message": "If you are registered, you will receive an email with instructions."
     }
+
+
+@router.post("/reset-password/complete/", response_model=MessageResponse)
+async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
+    user = await find_user_by_email(db=db, email=user_data.email)
+
+    token_or_email_exc = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid email or token.",
+    )
+
+    if user is None or not user.is_active:
+        raise token_or_email_exc
+
+    token = await get_reset_token_by_user(db=db, user=user)
+
+    if (
+        token is None
+        or token.token != user_data.token
+        or token.expires_at < datetime.now(timezone.utc)
+    ):
+        raise token_or_email_exc
+
+    try:
+        change_user_password(new_password=user_data.password, user=user)
+        await delete_reset_token(db=db, user=user)
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred while resetting the password.",
+        )
+
+    return {"message": "Password reset successfully."}

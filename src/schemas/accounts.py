@@ -21,6 +21,10 @@ class UserRegister(UserBase):
         return accounts_validators.validate_password_strength(value)
 
 
+class UserActivateAccount(UserBase):
+    token: str
+
+
 class UserRead(UserBase):
     id: int
 

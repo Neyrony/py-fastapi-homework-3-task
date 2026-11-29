@@ -13,6 +13,7 @@ from crud.activate_tokens import (
     find_activate_token_by_user_email,
     delete_activate_token,
 )
+from crud.reset_tokens import create_reset_token
 from database import (
     UserModel,
     UserGroupModel,
@@ -28,6 +29,7 @@ from schemas.accounts import (
     UserRegister,
     UserActivateAccount,
     MessageResponse,
+    UserBase,
 )
 from security.interfaces import JWTAuthManagerInterface
 
@@ -53,7 +55,7 @@ async def register(db: SessionDep, user_data: UserRegister):
         )
 
     try:
-        return await create_user(db=db, user_data=user_data)
+        return await create_user(db=db, user_data_dict=user_data)
     except SQLAlchemyError:
         await db.rollback()
         raise HTTPException(
@@ -108,3 +110,15 @@ async def activate(db: SessionDep, user_data: UserActivateAccount):
         )
 
     return {"message": "User account activated successfully."}
+
+
+@router.post("/password-reset/request/", response_model=MessageResponse)
+async def password_reset_request(db: SessionDep, user_data: UserBase):
+    user = await find_user_by_email(db=db, email=user_data.email)
+
+    if user is not None and user.is_active:
+        await create_reset_token(db=db, user=user)
+
+    return {
+        "message": "If you are registered, you will receive an email with instructions."
+    }

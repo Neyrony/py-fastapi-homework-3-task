@@ -8,7 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
 from config import get_jwt_auth_manager, get_settings, BaseAppSettings
-from crud.accounts import find_user_by_email, create_user
+from crud.accounts import find_user_by_email, create_user, activate_user
+from crud.activate_tokens import (
+    find_activate_token_by_user_email,
+    delete_activate_token,
+)
 from database import (
     UserModel,
     UserGroupModel,
@@ -19,7 +23,12 @@ from database import (
     SessionDep,
 )
 from exceptions import BaseSecurityError
-from schemas.accounts import UserRead, UserRegister
+from schemas.accounts import (
+    UserRead,
+    UserRegister,
+    UserActivateAccount,
+    MessageResponse,
+)
 from security.interfaces import JWTAuthManagerInterface
 
 router = APIRouter()
@@ -51,3 +60,51 @@ async def register(db: SessionDep, user_data: UserRegister):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred during user creation.",
         )
+
+
+@router.post(
+    "/activate/",
+    response_model=MessageResponse,
+    responses={
+        400: {
+            "description": "Bad Request - Invalid email, account already active, or invalid/expired token."
+        }
+    },
+)
+async def activate(db: SessionDep, user_data: UserActivateAccount):
+    user = await find_user_by_email(db=db, email=user_data.email)
+
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User with this email does not exist.",
+        )
+
+    if user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User account is already active.",
+        )
+
+    token = await find_activate_token_by_user_email(
+        db=db, user_email=user_data.email, token=user_data.token
+    )
+
+    if token is None or token.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired activation token.",
+        )
+
+    try:
+        activate_user(user=user)
+        await delete_activate_token(db=db, token=token)
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred during account activation.",
+        )
+
+    return {"message": "User account activated successfully."}

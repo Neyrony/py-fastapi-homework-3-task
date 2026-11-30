@@ -1,16 +1,10 @@
 from datetime import datetime, timezone
-from typing import cast
 
-from fastapi import APIRouter, Depends, status, HTTPException
-from fastapi.security import OAuth2PasswordRequestForm
-from jose import JWTError
-from sqlalchemy import select, delete
+from fastapi import APIRouter, status, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: F401
 
-from config import get_jwt_auth_manager, get_settings, BaseAppSettings
-from config.dependencies import JWTManager, Settings, SettingsDep
+from config.dependencies import JWTManager, SettingsDep
 from crud.accounts import (
     find_user_by_email,
     create_user,
@@ -29,44 +23,37 @@ from crud.reset_tokens import (
     delete_reset_token,
 )
 from database import (
-    UserModel,
-    UserGroupModel,
-    UserGroupEnum,
-    ActivationTokenModel,
-    PasswordResetTokenModel,
-    RefreshTokenModel,
     SessionDep,
 )
 from exceptions import BaseSecurityError
 from schemas.accounts import (
-    UserRead,
-    UserRegister,
-    UserActivateAccount,
-    MessageResponse,
-    UserBase,
-    UserResetPassword,
-    UserLogin,
-    Token,
-    AccessToken,
-    RefreshToken,
+    UserRegistrationResponseSchema,
+    UserRegistrationRequestSchema,
+    UserActivationRequestSchema,
+    MessageResponseSchema,
+    PasswordResetCompleteRequestSchema,
+    UserLoginRequestSchema,
+    UserLoginResponseSchema,
+    TokenRefreshResponseSchema,
+    TokenRefreshRequestSchema,
+    PasswordResetRequestSchema,
 )
-from security.interfaces import JWTAuthManagerInterface
 
 router = APIRouter()
 
 
 @router.post(
     "/register/",
-    response_model=UserRead,
+    response_model=UserRegistrationResponseSchema,
     status_code=status.HTTP_201_CREATED,
-    responses={
+    responses={  # type: ignore[arg-type]
         409: {
             "description": "A user with this email already exists.",
         },
         500: {"description": "An error occurred during user creation."},
     },
 )
-async def register(db: SessionDep, user_data: UserRegister):
+async def register(db: SessionDep, user_data: UserRegistrationRequestSchema):
     if await find_user_by_email(db=db, email=user_data.email) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -85,14 +72,14 @@ async def register(db: SessionDep, user_data: UserRegister):
 
 @router.post(
     "/activate/",
-    response_model=MessageResponse,
-    responses={
+    response_model=MessageResponseSchema,
+    responses={  # type: ignore[arg-type]
         400: {
             "description": "Bad Request - Invalid email, account already active, or invalid/expired token."
         }
     },
 )
-async def activate(db: SessionDep, user_data: UserActivateAccount):
+async def activate(db: SessionDep, user_data: UserActivationRequestSchema):
     user = await find_user_by_email(db=db, email=user_data.email)
 
     if user is None:
@@ -111,7 +98,9 @@ async def activate(db: SessionDep, user_data: UserActivateAccount):
         db=db, user_email=user_data.email, token=user_data.token
     )
 
-    if token is None or token.expires_at < datetime.now(timezone.utc):
+    if token is None or token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(
+        timezone.utc
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired activation token.",
@@ -131,8 +120,8 @@ async def activate(db: SessionDep, user_data: UserActivateAccount):
     return {"message": "User account activated successfully."}
 
 
-@router.post("/password-reset/request/", response_model=MessageResponse)
-async def password_reset_request(db: SessionDep, user_data: UserBase):
+@router.post("/password-reset/request/", response_model=MessageResponseSchema)
+async def password_reset_request(db: SessionDep, user_data: PasswordResetRequestSchema):
     user = await find_user_by_email(db=db, email=user_data.email)
 
     if user is not None and user.is_active:
@@ -145,13 +134,15 @@ async def password_reset_request(db: SessionDep, user_data: UserBase):
 
 @router.post(
     "/reset-password/complete/",
-    response_model=MessageResponse,
-    responses={
+    response_model=MessageResponseSchema,
+    responses={  # type: ignore[arg-type]
         400: {"description": "Invalid email or token."},
         500: {"description": "An error occurred while resetting the password."},
     },
 )
-async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
+async def password_reset_complete(
+    db: SessionDep, user_data: PasswordResetCompleteRequestSchema
+):
     user = await find_user_by_email(db=db, email=user_data.email)
 
     token_or_email_exc = HTTPException(
@@ -167,8 +158,12 @@ async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
     if (
         token is None
         or token.token != user_data.token
-        or token.expires_at < datetime.now(timezone.utc)
+        or token.expires_at.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)
     ):
+        if token is not None:
+            await delete_reset_token(db=db, user=user)
+            await db.commit()
+
         raise token_or_email_exc
 
     try:
@@ -187,15 +182,19 @@ async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
 
 @router.post(
     "/login/",
-    response_model=Token,
-    responses={
+    response_model=UserLoginResponseSchema,
+    responses={  # type: ignore[arg-type]
         401: {"description": "Invalid email or password."},
         403: {"description": "User account is not activated."},
         500: {"description": "An error occurred while processing the request."},
     },
+    status_code=201,
 )
 async def login(
-    db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager, settings: SettingsDep
+    db: SessionDep,
+    user_data: UserLoginRequestSchema,
+    jwt_manager: JWTManager,
+    settings: SettingsDep,
 ):
     user = await find_user_by_email(db=db, email=user_data.email)
 
@@ -225,20 +224,22 @@ async def login(
             detail="An error occurred while processing the request.",
         )
 
-    return Token(access_token=access_token, refresh_token=refresh_token)
+    return UserLoginResponseSchema(
+        access_token=access_token, refresh_token=refresh_token
+    )
 
 
 @router.post(
     "/refresh/",
-    response_model=AccessToken,
-    responses={
-        400: {"description": "Token has expired or was trapmed with"},
+    response_model=TokenRefreshResponseSchema,
+    responses={  # type: ignore[arg-type]
+        400: {"description": "Token has expired or was tramped with"},
         401: {"description": "Refresh token not found."},
         404: {"description": "User not found."},
     },
 )
-async def refresh_token(
-    db: SessionDep, token_data: RefreshToken, jwt_manager: JWTManager
+async def refresh_access_token(
+    db: SessionDep, token_data: TokenRefreshRequestSchema, jwt_manager: JWTManager
 ):
     try:
         data = jwt_manager.decode_refresh_token(token_data.refresh_token)

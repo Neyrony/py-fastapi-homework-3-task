@@ -3,6 +3,7 @@ from typing import cast
 
 from fastapi import APIRouter, Depends, status, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
+from jose import JWTError
 from sqlalchemy import select, delete
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,12 +16,13 @@ from crud.accounts import (
     create_user,
     activate_user,
     change_user_password,
+    find_user_by_id,
 )
 from crud.activate_tokens import (
     find_activate_token_by_user_email,
     delete_activate_token,
 )
-from crud.refresh_tokens import create_refresh_token
+from crud.refresh_tokens import create_refresh_token, get_token_by_name
 from crud.reset_tokens import (
     create_reset_token,
     get_reset_token_by_user,
@@ -45,6 +47,8 @@ from schemas.accounts import (
     UserResetPassword,
     UserLogin,
     Token,
+    AccessToken,
+    RefreshToken,
 )
 from security.interfaces import JWTAuthManagerInterface
 
@@ -139,7 +143,14 @@ async def password_reset_request(db: SessionDep, user_data: UserBase):
     }
 
 
-@router.post("/reset-password/complete/", response_model=MessageResponse)
+@router.post(
+    "/reset-password/complete/",
+    response_model=MessageResponse,
+    responses={
+        400: {"description": "Invalid email or token."},
+        500: {"description": "An error occurred while resetting the password."},
+    },
+)
 async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
     user = await find_user_by_email(db=db, email=user_data.email)
 
@@ -174,7 +185,15 @@ async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
     return {"message": "Password reset successfully."}
 
 
-@router.post("/login/", response_model=Token)
+@router.post(
+    "/login/",
+    response_model=Token,
+    responses={
+        401: {"description": "Invalid email or password."},
+        403: {"description": "User account is not activated."},
+        500: {"description": "An error occurred while processing the request."},
+    },
+)
 async def login(
     db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager, settings: SettingsDep
 ):
@@ -207,3 +226,43 @@ async def login(
         )
 
     return Token(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post(
+    "/refresh/",
+    response_model=AccessToken,
+    responses={
+        400: {"description": "Token has expired or was trapmed with"},
+        401: {"description": "Refresh token not found."},
+        404: {"description": "User not found."},
+    },
+)
+async def refresh_token(
+    db: SessionDep, token_data: RefreshToken, jwt_manager: JWTManager
+):
+    try:
+        data = jwt_manager.decode_refresh_token(token_data.refresh_token)
+    except BaseSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+    token = await get_token_by_name(db=db, token=token_data.refresh_token)
+
+    if token is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token not found."
+        )
+    elif (
+        data["user_id"] != token.user_id
+        or await find_user_by_id(db=db, user_id=data["user_id"]) is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    return {
+        "access_token": jwt_manager.create_access_token({"user_id": data["user_id"]})
+    }

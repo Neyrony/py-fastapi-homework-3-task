@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
 from config import get_jwt_auth_manager, get_settings, BaseAppSettings
-from config.dependencies import JWTManager
+from config.dependencies import JWTManager, Settings, SettingsDep
 from crud.accounts import (
     find_user_by_email,
     create_user,
@@ -175,7 +175,9 @@ async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
 
 
 @router.post("/login/", response_model=Token)
-async def login(db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager):
+async def login(
+    db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager, settings: SettingsDep
+):
     user = await find_user_by_email(db=db, email=user_data.email)
 
     if user is None or not user.verify_password(user_data.password):
@@ -194,7 +196,9 @@ async def login(db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager):
     refresh_token = jwt_manager.create_refresh_token({"user_id": user.id})
 
     try:
-        await create_refresh_token(db=db, user=user, token=refresh_token)
+        await create_refresh_token(
+            db=db, user=user, token=refresh_token, settings=settings
+        )
     except SQLAlchemyError:
         await db.rollback()
         raise HTTPException(

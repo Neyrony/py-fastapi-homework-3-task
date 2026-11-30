@@ -51,3 +51,4 @@ def get_jwt_auth_manager(
 
 
 JWTManager = Annotated[JWTAuthManagerInterface, Depends(get_jwt_auth_manager)]
+SettingsDep = Annotated[BaseAppSettings, Depends(get_settings)]

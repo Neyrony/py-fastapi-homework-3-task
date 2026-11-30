@@ -1,11 +1,14 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import settings
+from config import settings as base_settings
 from database import UserModel, RefreshTokenModel
 
 
 async def create_refresh_token(
-    db: AsyncSession, user: UserModel, token: str
+    db: AsyncSession,
+    user: UserModel,
+    token: str,
+    settings: base_settings.BaseAppSettings,
 ) -> RefreshTokenModel:
     token = RefreshTokenModel.create(
         token=token, user_id=user.id, days_valid=settings.LOGIN_TIME_DAYS

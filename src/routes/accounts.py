@@ -184,7 +184,6 @@ async def password_reset_complete(
             detail=str(exc),
         )
 
-
     return {"message": "Password reset successfully."}
 
 

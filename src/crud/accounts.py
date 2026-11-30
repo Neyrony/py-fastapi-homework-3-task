@@ -11,6 +11,10 @@ async def find_user_by_email(db: AsyncSession, email: str) -> UserModel | None:
     return await db.scalar(select(UserModel).where(UserModel.email == email))
 
 
+async def find_user_by_id(db: AsyncSession, user_id: int) -> UserModel | None:
+    return await db.get(UserModel, user_id)
+
+
 async def create_user(db: AsyncSession, user_data_dict: UserRegister):
     user_data_dict = user_data_dict.model_dump()
     user = UserModel(

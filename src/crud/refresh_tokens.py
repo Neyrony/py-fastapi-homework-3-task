@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings as base_settings
@@ -19,3 +20,9 @@ async def create_refresh_token(
     await db.refresh(token)
 
     return token
+
+
+async def get_token_by_name(db: AsyncSession, token: str) -> RefreshTokenModel | None:
+    return await db.scalar(
+        select(RefreshTokenModel).where(RefreshTokenModel.token == token)
+    )

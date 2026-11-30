@@ -2,12 +2,14 @@ from datetime import datetime, timezone
 from typing import cast
 
 from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select, delete
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
 from config import get_jwt_auth_manager, get_settings, BaseAppSettings
+from config.dependencies import JWTManager
 from crud.accounts import (
     find_user_by_email,
     create_user,
@@ -18,6 +20,7 @@ from crud.activate_tokens import (
     find_activate_token_by_user_email,
     delete_activate_token,
 )
+from crud.refresh_tokens import create_refresh_token
 from crud.reset_tokens import (
     create_reset_token,
     get_reset_token_by_user,
@@ -40,6 +43,8 @@ from schemas.accounts import (
     MessageResponse,
     UserBase,
     UserResetPassword,
+    UserLogin,
+    Token,
 )
 from security.interfaces import JWTAuthManagerInterface
 
@@ -167,3 +172,34 @@ async def password_reset_complete(db: SessionDep, user_data: UserResetPassword):
         )
 
     return {"message": "Password reset successfully."}
+
+
+@router.post("/login/", response_model=Token)
+async def login(db: SessionDep, user_data: UserLogin, jwt_manager: JWTManager):
+    user = await find_user_by_email(db=db, email=user_data.email)
+
+    if user is None or not user.verify_password(user_data.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is not activated.",
+        )
+
+    access_token = jwt_manager.create_access_token({"user_id": user.id})
+    refresh_token = jwt_manager.create_refresh_token({"user_id": user.id})
+
+    try:
+        await create_refresh_token(db=db, user=user, token=refresh_token)
+    except SQLAlchemyError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred while processing the request.",
+        )
+
+    return Token(access_token=access_token, refresh_token=refresh_token)

@@ -25,6 +25,7 @@ from crud.reset_tokens import (
 from database import (
     SessionDep,
 )
+from database.validators.accounts import validate_password_strength
 from exceptions import BaseSecurityError
 from schemas.accounts import (
     UserRegistrationResponseSchema,
@@ -167,6 +168,7 @@ async def password_reset_complete(
         raise token_or_email_exc
 
     try:
+        validate_password_strength(user_data.password)
         change_user_password(new_password=user_data.password, user=user)
         await delete_reset_token(db=db, user=user)
         await db.commit()
@@ -176,6 +178,12 @@ async def password_reset_complete(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An error occurred while resetting the password.",
         )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
 
     return {"message": "Password reset successfully."}
 

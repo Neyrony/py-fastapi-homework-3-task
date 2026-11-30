@@ -34,6 +34,14 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class RefreshToken(BaseModel):
+    refresh_token: str
+
+
+class AccessToken(BaseModel):
+    access_token: str
+
+
 class UserActivateAccount(UserBase):
     token: str
 
